@@ -1,0 +1,257 @@
+import pandas as pd
+import sqlite3
+import matplotlib.pyplot as plt
+import os
+
+
+
+
+class DataCleaner:
+def __init__(self, df):
+    self.df = df
+
+def remove_duplicates(self):  
+    self.df.drop_duplicates(inplace=True)  
+
+def handle_missing_values(self):  
+
+    if 'order_id' in self.df.columns:  
+
+        self.df.dropna(subset=['order_id', 'customer_id'], inplace=True)  
+
+        self.df.fillna({  
+            "city": "Unknown",  
+            "product": "Unknown",  
+            "category": "Unknown"  
+        }, inplace=True)  
+
+        mean_quantity = self.df[self.df['quantity'] >= 1]['quantity'].mean()  
+        mean_quantity = round(mean_quantity) if pd.notna(mean_quantity) else 1  
+
+        self.df.loc[  
+            (self.df['quantity'] < 1) | (self.df['quantity'].isna()),  
+            'quantity'  
+        ] = mean_quantity  
+
+        mean_price = self.df[self.df['price'] >= 1]['price'].mean()  
+        mean_price = mean_price if pd.notna(mean_price) else 1  
+
+        self.df.loc[  
+            (self.df['price'] < 1) | (self.df['price'].isna()),  
+            'price'  
+        ] = mean_price  
+
+        self.df.dropna(subset=['order_date'], inplace=True)  
+
+    elif 'user_id' in self.df.columns:  
+
+        self.df.fillna({  
+            'full_name': 'Unknown',  
+            'email': 'Unknown',  
+            'city': 'Unknown'  
+        }, inplace=True)  
+
+        self.df.dropna(subset=['signup_date'], inplace=True)  
+
+def fix_dates(self):  
+
+    if 'order_id' in self.df.columns:  
+        self.df['order_date'] = pd.to_datetime(  
+            self.df['order_date'],  
+            errors='coerce'  
+        ).dt.strftime('%Y-%m-%d')
+        self.df.dropna(subset=['order_date'], inplace=True)
+
+    elif 'user_id' in self.df.columns:  
+        self.df['signup_date'] = pd.to_datetime(  
+            self.df['signup_date'],  
+            errors='coerce'  
+        ).dt.strftime('%Y-%m-%d')
+
+
+
+
+orders_df = pd.read_csv("orders.csv")
+orders_cleaner = DataCleaner(orders_df)
+
+orders_cleaner.remove_duplicates()
+orders_cleaner.handle_missing_values()
+orders_cleaner.fix_dates()
+
+print(orders_cleaner.df.head())
+
+users_df = pd.read_csv("users.csv")
+users_cleaner = DataCleaner(users_df)
+
+users_cleaner.remove_duplicates()
+users_cleaner.handle_missing_values()
+users_cleaner.fix_dates()
+
+print(users_cleaner.df.head())
+
+
+
+
+class DatabaseManager:
+
+def __init__(self, db_name):  
+    self.conn = sqlite3.connect(db_name)  
+
+def save_table(self, df, table_name):  
+    df.to_sql(table_name, self.conn, if_exists="replace", index=False)  
+
+def query(self, sql):  
+    return pd.read_sql_query(sql, self.conn)  
+
+def close(self):  
+    self.conn.close()
+
+
+
+
+class SalesAnalyzer:
+
+def __init__(self, db):  
+    self.db = db  
+
+    if not os.path.exists("charts"):  
+        os.makedirs("charts")  
+
+def category_sales(self):  
+
+    df = self.db.query("""  
+        SELECT category,  
+               SUM(quantity * price) AS total_sales  
+        FROM orders  
+        GROUP BY category  
+        ORDER BY total_sales DESC  
+    """)  
+
+    plt.figure(figsize=(8,5))  
+    plt.bar(df["category"], df["total_sales"])  
+    plt.title("Sales By Category")  
+    plt.xticks(rotation=45)  
+    plt.tight_layout()  
+    plt.savefig("charts/category_sales.png")  
+    plt.close()  
+
+def monthly_sales(self):  
+
+    df = self.db.query("""  
+        SELECT substr(order_date,1,7) AS month,  
+               SUM(quantity * price) AS total_sales  
+        FROM orders  
+        GROUP BY month  
+        ORDER BY month  
+    """)  
+
+    plt.figure(figsize=(8,5))  
+    plt.plot(df["month"], df["total_sales"], marker="o")  
+    plt.title("Monthly Sales")  
+    plt.xticks(rotation=45)  
+    plt.tight_layout()  
+    plt.savefig("charts/monthly_sales.png")  
+    plt.close()  
+
+def top_products(self):  
+
+    df = self.db.query("""  
+        SELECT product,  
+               SUM(quantity * price) AS total_sales  
+        FROM orders  
+        GROUP BY product  
+        ORDER BY total_sales DESC  
+        LIMIT 5  
+    """)  
+
+    plt.figure(figsize=(8,5))  
+    plt.barh(df["product"], df["total_sales"])  
+    plt.title("Top 5 Products")  
+    plt.savefig("charts/top_products.png")  
+    plt.close()  
+
+def city_sales(self):  
+
+    df = self.db.query("""  
+        SELECT city,  
+               SUM(quantity * price) AS total_sales  
+        FROM orders  
+        WHERE city != 'Unknown'  
+        GROUP BY city  
+    """)  
+
+    plt.figure(figsize=(8,8))  
+    plt.pie(df["total_sales"], labels=df["city"], autopct="%1.1f%%")  
+    plt.title("Sales By City")  
+    plt.savefig("charts/city_sales.png")  
+    plt.close()  
+
+def price_distribution(self):  
+
+    df = self.db.query("SELECT price FROM orders")  
+
+    plt.figure(figsize=(8,5))  
+    plt.hist(df["price"], bins=10)  
+    plt.title("Price Distribution")  
+    plt.savefig("charts/price_distribution.png")  
+    plt.close()  
+
+def customer_orders(self):  
+
+    df = self.db.query("""  
+        SELECT customer_id,  
+               COUNT(*) AS order_count  
+        FROM orders  
+        GROUP BY customer_id  
+        ORDER BY order_count DESC  
+    """)  
+
+    plt.figure(figsize=(8,5))  
+    plt.bar(df["customer_id"].astype(str), df["order_count"])  
+    plt.title("Orders Per Customer")  
+    plt.xticks(rotation=45)  
+    plt.tight_layout()  
+    plt.savefig("charts/customer_orders.png")  
+    plt.close()  
+
+def signup_behavior(self):  
+
+    df = self.db.query("""  
+        SELECT  
+            CASE  
+                WHEN signup_date < '2024-01-01' THEN 'Before'  
+                ELSE 'After'  
+            END AS signup_group,  
+            COUNT(o.order_id) AS order_count  
+        FROM users u  
+        LEFT JOIN orders o  
+            ON u.user_id = o.customer_id  
+        GROUP BY signup_group  
+    """)  
+
+    plt.figure(figsize=(8,5))  
+    plt.bar(df["signup_group"], df["order_count"])  
+    plt.title("Signup Behavior")  
+    plt.savefig("charts/signup_behavior.png")  
+    plt.close()
+
+
+
+db = DatabaseManager("sales.db")
+
+db.save_table(orders_cleaner.df, "orders")
+db.save_table(users_cleaner.df, "users")
+
+analyzer = SalesAnalyzer(db)
+
+analyzer.category_sales()
+analyzer.monthly_sales()
+analyzer.top_products()
+analyzer.city_sales()
+analyzer.price_distribution()
+analyzer.customer_orders()
+analyzer.signup_behavior()
+
+db.close()
+
+print("Project Finished Successfully")
